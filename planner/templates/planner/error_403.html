@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>403 Permission Denied | VolunteerConnect</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+  <div class="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-2xl p-8 text-center shadow-xl">
+    <div class="text-4xl mb-3">🚫</div>
+    <h1 class="text-2xl font-bold text-rose-400">403 — Permission Denied</h1>
+    <p class="text-slate-300 text-sm mt-3">{{ message|default:"You are not authorized to perform this action." }}</p>
+    <a href="{% url 'dashboard' %}"
+       class="inline-block mt-6 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700">
+      ← Back to Dashboard
+    </a>
+  </div>
+</body>
+</html>

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Command Center | VolunteerConnect</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+
+  <!-- Top Navbar -->
+  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold">
+          VC
+        </div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">VolunteerConnect</h1>
+          <p class="text-xs text-slate-400">
+            Logged in as <span class="text-slate-200 font-semibold">{{ request.user.username }}</span>
+            {% if profile %}
+              • <span class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">{{ profile.role }}</span>
+              {% if not profile.is_approved %}
+                <span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">Pending Approval</span>
+              {% endif %}
+            {% endif %}
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <!-- Live / Disconnected Status Pill (FR-04 & FR-06) -->
+        <div id="live-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+          <span id="live-dot" class="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="live-text">LIVE • Updated {{ server_time }}</span>
+        </div>
+        <a href="{% url 'logout' %}"
+           class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-slate-700">
+          Logout
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Disconnected Warning Banner (Hidden by default) -->
+  <div id="stale-banner" class="hidden bg-rose-600/90 text-white text-center py-2 px-4 text-sm font-medium">
+    🔴 Disconnected from server — Displaying stale data. Retrying live sync...
+  </div>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- Flash Messages -->
+    {% if messages %}
+      <div class="space-y-2">
+        {% for msg in messages %}
+          <div class="p-3.5 rounded-xl border text-sm font-medium
+            {% if 'error' in msg.tags %} bg-rose-500/15 border-rose-500/40 text-rose-300
+            {% elif 'warning' in msg.tags %} bg-amber-500/15 border-amber-500/40 text-amber-300
+            {% elif 'success' in msg.tags %} bg-emerald-500/15 border-emerald-500/40 text-emerald-300
+            {% else %} bg-sky-500/15 border-sky-500/40 text-sky-300 {% endif %}">
+            {{ msg }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wider">Total Shifts</p>
+        <p class="text-3xl font-bold mt-1">{{ total_shifts }}</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wider">Live Filled Seats</p>
+        <p id="kpi-filled" class="text-3xl font-bold text-emerald-400 mt-1">{{ total_filled }}</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wider">Open Vacancies</p>
+        <p id="kpi-vacancies" class="text-3xl font-bold text-sky-400 mt-1">{{ total_vacancies }}</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wider">My Active Shifts</p>
+        <p class="text-3xl font-bold text-indigo-400 mt-1">{{ my_shifts_count }}</p>
+      </div>
+    </section>
+
+    <!-- Organizer Quick Announcement Bar -->
+    {% if profile and profile.is_approved %}
+      {% if profile.role == 'ORGANIZER' or profile.role == 'ADMIN' %}
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4">
+          <form method="POST" action="{% url 'create_announcement' %}" class="flex flex-wrap gap-3 items-center">
+            {% csrf_token %}
+            <span class="text-xs font-semibold text-indigo-300 uppercase">📢 Broadcast Live Notice:</span>
+            <input type="text" name="message" required placeholder="Type urgent schedule update for all browsers..."
+              class="flex-1 min-w-[220px] px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-indigo-400">
+            <button type="submit"
+              class="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold">
+              Publish Notice
+            </button>
+          </form>
+        </section>
+      {% endif %}
+    {% endif %}
+
+    <!-- Server-Side Search & Filter Bar (FR-06) -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <form method="GET" action="{% url 'dashboard' %}" class="flex flex-wrap gap-3 items-center">
+        <input type="text" name="q" value="{{ query }}" placeholder="Search shift title or code (e.g., SHF-01)..."
+          class="flex-1 min-w-[200px] px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-400">
+
+        <select name="zone" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm">
+          <option value="">All Zones</option>
+          {% for z in zones %}
+            <option value="{{ z.zone_code }}" {% if zone_filter == z.zone_code %}selected{% endif %}>
+              {{ z.zone_code }} - {{ z.name }}
+            </option>
+          {% endfor %}
+        </select>
+
+        <select name="status" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm">
+          <option value="">All Status</option>
+          <option value="OPEN" {% if status_filter == 'OPEN' %}selected{% endif %}>Open Seats Only</option>
+          <option value="FULL" {% if status_filter == 'FULL' %}selected{% endif %}>Full / Overbooked</option>
+        </select>
+
+        <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm">
+          Filter
+        </button>
+        <a href="{% url 'dashboard' %}" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm border border-slate-700">
+          Reset
+        </a>
+      </form>
+    </section>
+
+    <!-- Main 2-Column Command Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- Left 2 Columns: Live Shift Cards -->
+      <div class="lg:col-span-2 space-y-4">
+        <h2 class="text-lg font-bold flex items-center gap-2">
+          <span>📋 Live Shift Roster</span>
+        </h2>
+
+        {% if shift_cards %}
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {% for item in shift_cards %}
+              {% with sh=item.shift %}
+              <div id="shift-card-{{ sh.id }}" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-slate-700 transition">
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-2">
+                    <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">
+                      {{ sh.shift_code }}
+                    </span>
+                    <span class="text-xs px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                      {{ sh.zone.name }}
+                    </span>
+                  </div>
+
+                  <h3 class="font-bold text-base">{{ sh.title }}</h3>
+                  <p class="text-xs text-slate-400 mt-1">
+                    🕒 {{ sh.start_time|date:"M d, h:i A" }} – {{ sh.end_time|date:"h:i A" }}
+                  </p>
+
+                  <!-- Live Capacity Progress Bar -->
+                  <div class="mt-4">
+                    <div class="flex justify-between text-xs mb-1">
+                      <span class="text-slate-400">Seat Occupancy</span>
+                      <span id="count-{{ sh.id }}" class="font-semibold text-slate-200">
+                        {{ sh.confirmed_count }} / {{ sh.capacity }} Filled
+                      </span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div id="bar-{{ sh.id }}"
+                           class="h-full transition-all duration-500 {% if sh.is_overbooked or item.is_full %}bg-rose-500{% else %}bg-emerald-500{% endif %}"
+                           style="width: {{ sh.fill_percentage }}%;">
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Status Badges -->
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <span id="overbooked-{{ sh.id }}"
+                          class="{% if not sh.is_overbooked %}hidden{% endif %} text-xs px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/40 font-semibold">
+                      ⚠️ OVERBOOKED (Capacity Reduced)
+                    </span>
+                    {% if item.is_joined %}
+                      <span class="text-xs px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
+                        ✅ Confirmed
+                      </span>
+                    {% elif item.has_clash %}
+                      <span class="text-xs px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                        ⚠️ Time Clash
+                      </span>
+                    {% endif %}
+                  </div>
+                </div>
+
+                <!-- Actions -->
+                <div class="pt-3 border-t border-slate-800 space-y-2">
+                  {% if item.is_joined %}
+                    <form method="POST" action="{% url 'withdraw_shift' sh.id %}">
+                      {% csrf_token %}
+                      <button type="submit"
+                        class="w-full py-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 border border-slate-700 text-xs font-semibold transition">
+                        Withdraw from Shift
+                      </button>
+                    </form>
+                  {% else %}
+                    <form method="POST" action="{% url 'signup_shift' sh.id %}">
+                      {% csrf_token %}
+                      <button type="submit"
+                        class="w-full py-2 rounded-xl text-xs font-semibold transition
+                        {% if item.is_full or item.has_clash %} bg-slate-800 text-slate-400 hover:bg-slate-700 border border-slate-700
+                        {% else %} bg-emerald-500 hover:bg-emerald-400 text-slate-950 {% endif %}">
+                        {% if item.is_full %}Shift Full (Test Conflict){% elif item.has_clash %}Time Clash (Test Reject){% else %}Join Shift{% endif %}
+                      </button>
+                    </form>
+                  {% endif %}
+
+                  <!-- Organizer Capacity Control (CP-5 Demo Ready!) -->
+                  {% if profile and profile.is_approved %}
+                    {% if profile.role == 'ORGANIZER' or profile.role == 'ADMIN' %}
+                      <form method="POST" action="{% url 'update_capacity' sh.id %}" class="flex items-center gap-2 pt-1">
+                        {% csrf_token %}
+                        <label class="text-xs text-slate-400">Cap:</label>
+                        <input type="number" name="capacity" min="1" value="{{ sh.capacity }}"
+                          class="w-16 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs">
+                        <button type="submit"
+                          class="flex-1 py-1 px-2 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold">
+                          Update Capacity
+                        </button>
+                      </form>
+                    {% endif %}
+                  {% endif %}
+                </div>
+              </div>
+              {% endwith %}
+            {% endfor %}
+          </div>
+        {% else %}
+          <!-- Empty State (FR-06) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-slate-400">
+            <p class="text-lg font-semibold text-slate-200">No shifts match your filters</p>
+            <p class="text-sm mt-1">Try clearing your search or selecting "All Zones".</p>
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- Right Sidebar: Live Feed, Announcements & Attendance -->
+      <div class="space-y-6">
+
+        <!-- Live Announcements -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-sm uppercase tracking-wider text-indigo-300 mb-3">📢 Live Announcements</h3>
+          <div id="announcements-list" class="space-y-2.5 text-sm">
+            {% for a in announcements %}
+              <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+                <p class="text-slate-200">{{ a.message }}</p>
+                <p class="text-xs text-slate-400 mt-1">{{ a.created_at|date:"h:i A" }}</p>
+              </div>
+            {% empty %}
+              <p class="text-xs text-slate-500">No announcements yet.</p>
+            {% endfor %}
+          </div>
+        </section>
+
+        <!-- Zone Lead Attendance Quick Panel -->
+        {% if profile and profile.is_approved %}
+          {% if profile.role == 'ZONE_LEAD' or profile.role == 'ORGANIZER' or profile.role == 'ADMIN' %}
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <h3 class="font-bold text-sm uppercase tracking-wider text-sky-300 mb-3">✅ Volunteer Attendance</h3>
+              <div class="space-y-2 max-h-60 overflow-y-auto">
+                {% for s in signups_for_attendance %}
+                  <div class="p-2.5 rounded-xl bg-slate-800/70 border border-slate-700/60 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p class="font-semibold text-slate-200">{{ s.volunteer.username }} • {{ s.shift.shift_code }}</p>
+                      <p class="text-slate-400">Status: <span class="text-sky-300">{{ s.attendance.status|default:'PENDING' }}</span></p>
+                    </div>
+                    <form method="POST" action="{% url 'mark_attendance' s.id %}" class="flex gap-1">
+                      {% csrf_token %}
+                      <button name="status" value="PRESENT" class="px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30">P</button>
+                      <button name="status" value="ABSENT" class="px-2 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30">A</button>
+                    </form>
+                  </div>
+                {% empty %}
+                  <p class="text-xs text-slate-500">No confirmed signups yet.</p>
+                {% endfor %}
+              </div>
+            </section>
+          {% endif %}
+        {% endif %}
+
+        <!-- Live Audit History (FR-07) -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-sm uppercase tracking-wider text-emerald-300 mb-3">🛡️ Live Audit Feed</h3>
+          <div id="audit-feed" class="space-y-2 max-h-80 overflow-y-auto text-xs">
+            {% for l in audit_logs %}
+              <div class="p-2.5 rounded-xl bg-slate-800/60 border border-slate-800">
+                <div class="flex justify-between items-center">
+                  <span class="font-semibold text-slate-200">{{ l.actor.username|default:"system" }} • {{ l.action }}</span>
+                  <span class="px-1.5 py-0.5 rounded {% if l.result == 'ACCEPTED' %}bg-emerald-500/20 text-emerald-300{% else %}bg-rose-500/20 text-rose-300{% endif %}">
+                    {{ l.result }}
+                  </span>
+                </div>
+                <p class="text-slate-400 mt-1">{{ l.target }} {% if l.reason %}— {{ l.reason }}{% endif %}</p>
+                <p class="text-slate-500 mt-0.5">{{ l.timestamp|date:"h:i:s A" }}</p>
+              </div>
+            {% empty %}
+              <p class="text-xs text-slate-500">No audit events recorded yet.</p>
+            {% endfor %}
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- Real-Time Polling Script (Every 3 Seconds) -->
+  <script>
+    async function syncLiveDashboard() {
+      const badge = document.getElementById('live-badge');
+      const dot = document.getElementById('live-dot');
+      const liveText = document.getElementById('live-text');
+      const staleBanner = document.getElementById('stale-banner');
+
+      try {
+        const res = await fetch("{% url 'live_status_api' %}", { cache: "no-store" });
+        if (!res.ok) throw new Error("Network response error");
+        const data = await res.json();
+
+        // Update Live Indicator
+        staleBanner.classList.add('hidden');
+        badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+        dot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse";
+        liveText.textContent = "LIVE • Updated " + data.server_time;
+
+        // Update KPIs
+        document.getElementById('kpi-filled').textContent = data.total_filled;
+        document.getElementById('kpi-vacancies').textContent = data.total_vacancies;
+
+        // Update Shift Progress Bars & Counts
+        data.shifts.forEach(sh => {
+          const countEl = document.getElementById('count-' + sh.id);
+          const barEl = document.getElementById('bar-' + sh.id);
+          const overEl = document.getElementById('overbooked-' + sh.id);
+
+          if (countEl) countEl.textContent = `${sh.filled} / ${sh.capacity} Filled`;
+          if (barEl) {
+            barEl.style.width = `${sh.fill_percentage}%`;
+            barEl.className = "h-full transition-all duration-500 " +
+              (sh.is_overbooked || sh.filled >= sh.capacity ? "bg-rose-500" : "bg-emerald-500");
+          }
+          if (overEl) {
+            overEl.classList.toggle('hidden', !sh.is_overbooked);
+          }
+        });
+
+        // Update Announcements
+        const annContainer = document.getElementById('announcements-list');
+        if (annContainer && data.announcements.length > 0) {
+          annContainer.innerHTML = data.announcements.map(a => `
+            <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+              <p class="text-slate-200">${a.message}</p>
+              <p class="text-xs text-slate-400 mt-1">${a.time}</p>
+            </div>
+          `).join('');
+        }
+
+        // Update Live Audit Feed
+        const auditContainer = document.getElementById('audit-feed');
+        if (auditContainer && data.logs.length > 0) {
+          auditContainer.innerHTML = data.logs.map(l => `
+            <div class="p-2.5 rounded-xl bg-slate-800/60 border border-slate-800">
+              <div class="flex justify-between items-center">
+                <span class="font-semibold text-slate-200">${l.actor} • ${l.action}</span>
+                <span class="px-1.5 py-0.5 rounded ${l.result === 'ACCEPTED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
+                  ${l.result}
+                </span>
+              </div>
+              <p class="text-slate-400 mt-1">${l.target} ${l.reason ? '— ' + l.reason : ''}</p>
+              <p class="text-slate-500 mt-0.5">${l.time}</p>
+            </div>
+          `).join('');
+        }
+      } catch (err) {
+        // Disconnected / Stale State (FR-04 & FR-06)
+        staleBanner.classList.remove('hidden');
+        badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40";
+        dot.className = "h-2.5 w-2.5 rounded-full bg-rose-500";
+        liveText.textContent = "DISCONNECTED • Stale Data";
+      }
+    }
+
+    setInterval(syncLiveDashboard, 3000);
+  </script>
+</body>
+</html>
